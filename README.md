@@ -33,6 +33,6 @@ This limitation notice must also be prominent in the eventual extension's onboar
 
 ## License
 
-GNU Affero General Public License v3.0 only (AGPL-3.0-only). See `LICENSE` when provided.
+GNU Affero General Public License v3.0 only (AGPL-3.0-only). See [LICENSE](LICENSE).
 
 A Smith Software Development project.
