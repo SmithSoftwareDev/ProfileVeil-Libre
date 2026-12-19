@@ -1,0 +1,27 @@
+name: Native Chromium qualification
+
+on:
+  push:
+    branches: [phase1/native-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify candidate extension tree
+        run: test "$(git rev-parse HEAD:extension)" = 642eabff051f303085ddd94da309246b5fad5fff
+      - name: Install Playwright and bundled Chromium
+        timeout-minutes: 8
+        run: |
+          npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright@1.58.2
+          ./node_modules/.bin/playwright install --with-deps --no-shell chromium
+      - name: Run native tests
+        timeout-minutes: 6
+        run: node tests/native.cjs
