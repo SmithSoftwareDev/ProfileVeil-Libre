@@ -14,6 +14,20 @@ const tests = [];
 const test = (name, run) => tests.push({name, run});
 let origin, version;
 
+// Keep the same sanitized record in the step log and the commit check.
+const records = [];
+function report(...fields) {
+  const line = fields.join(" ");
+  records.push(line);
+  console.log(line);
+}
+
+function annotate() {
+  if (process.env.GITHUB_ACTIONS !== "true") return;
+  const text = records.join("\n").replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+  console.log("::notice title=Native Chromium results::" + text);
+}
+
 // This page observes its own render timing. It never supplies a browser API.
 // A frame callback is a possible exposure, not evidence of a physical display.
 const fixture = `<!doctype html><meta charset="utf-8">
@@ -38,12 +52,10 @@ const server = createServer((_, response) => {
   response.end(fixture);
 });
 
+class CheckFailure extends Error {}
+
 function check(ok, reason) {
-  if (!ok) {
-    const error = new Error();
-    error.reason = reason;
-    throw error;
-  }
+  if (!ok) throw new CheckFailure(reason);
 }
 
 async function launch(directory = mkdtempSync(join(root, "profile-")), restore = false) {
@@ -59,7 +71,7 @@ async function launch(directory = mkdtempSync(join(root, "profile-")), restore =
   ctx.setDefaultTimeout(8000);
   if (!version) {
     version = ctx.browser().version();
-    console.log("Chromium", version);
+    report("Chromium", version);
   }
   const matches = worker => /^chrome-extension:\/\/[a-p]{32}\/worker\.js$/.test(worker.url());
   const worker = ctx.serviceWorkers().find(matches) ||
@@ -123,7 +135,7 @@ async function timing(page, id, phase) {
     firstPaint: Math.round(performance.getEntriesByName("first-contentful-paint")[0].startTime),
     cover: Math.round(window.coverAt)
   }));
-  console.log("Visibility", phase, "uncovered frame callbacks", sample.frames,
+  report("Visibility", phase, "uncovered frame callbacks", sample.frames,
     "first contentful paint ms", sample.firstPaint, "first covered callback ms", sample.cover);
 }
 
@@ -382,20 +394,21 @@ test("disabling the extension and reloading bypasses the cover", async () => {
 });
 
 async function main() {
-  console.log("Playwright", require("playwright/package.json").version);
+  report("Playwright", require("playwright/package.json").version);
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = "http://127.0.0.1:" + server.address().port;
   let passed = 0, failed = 0;
   for (const {name, run} of tests) {
     try {
       await run();
-      console.log("PASS", name);
+      report("PASS", name);
       passed++;
     } catch (error) {
       // Playwright errors can contain fill arguments, profile paths or DOM text.
       const line = error.stack?.match(/native\.cjs:(\d+):/)?.[1] || "unknown";
-      const reason = error.reason || (error.name === "TimeoutError" ? "timeout" : "browser error");
-      console.log("FAIL", name, "-", reason, "at test line", line);
+      const reason = error instanceof CheckFailure ? error.message :
+        (error.name === "TimeoutError" ? "timeout" : "browser error");
+      report("FAIL", name, "-", reason, "at test line", line);
       failed++;
     } finally {
       await Promise.allSettled([...contexts].map(ctx => ctx.close()));
@@ -404,7 +417,8 @@ async function main() {
     if (!passed && failed) break; // No point launching again if installation failed.
   }
   const skipped = tests.length - passed - failed;
-  console.log("Native totals:", tests.length, "passed", passed, "failed", failed, "skipped", skipped);
+  report("Native totals:", tests.length, "passed", passed, "failed", failed, "skipped", skipped);
+  annotate();
   if (failed || skipped) process.exitCode = 1;
 }
 
