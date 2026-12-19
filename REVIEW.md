@@ -1,4 +1,39 @@
-# Phase 1 review
+# Phase 1A-R · Visibility and reliability
+
+The [native checkpoint](https://github.com/SmithSoftwareDev/ProfileVeil-Libre/actions/runs/50480826387) passed 13 tests at `6e1ea19c214a19ccd73921d0491c88f3281316cd`. Its guard awaited the worker before concealing anything. Malformed replies with an unknown status could dismiss a cover. The current [branch runs](https://github.com/SmithSoftwareDev/ProfileVeil-Libre/actions?query=branch%3Aphase1%2Fnative-ci) publish per-commit results in the native job's check annotation.
+
+| Baseline document | Callbacks before modal | First contentful paint (ms) | First modal callback (ms) |
+| --- | ---: | ---: | ---: |
+| New tab | 2 | 32 | 45 |
+| Navigation | 1 | 44 | 34 |
+| Reload | 1 | 32 | 29 |
+| Session restore | 2 | 92 | 117 |
+
+### Approach and limits
+
+Declarative CSS runs at document start without a worker round trip. It preserves layout, masks the background and hides the document's children while status is pending. The guard sets a readiness attribute only after it opens the modal or receives an exact open or setup reply. This avoids a DOM teardown or a reload. Later status checks keep the current display while awaiting the response. A failed status read activates a recovery modal and one timed retry. Returning to a tab can initiate a fresh read.
+
+A site may interfere with the readiness attribute, a script may fail after CSS injection, and activation or restoration can show a previous browser snapshot. Visibility and focus may be delayed even on unlocked pages. Pages already open before installation rely on script injection. The extension cannot guarantee protection against rendering or compositor races.
+
+### How to read the native evidence
+
+Each original case remains. The instrumented page now counts pre-modal animation callbacks with computed concealment separately from potentially exposed callbacks. The check fails if any exposed callback occurs in the four visibility scenarios or the delayed locked case. First contentful paint can include the cover itself. It does not establish what a user saw.
+
+A small screenshot sample at a fixed coordinate distinguishes the yellow synthetic fixture, temporary teal background and dark modal. Native delay tests briefly hold the disposable worker busy. An additional extension document sends intentionally malformed replies over real runtime messaging. The suite checks that an unavailable status retains a cover, the accessibility tree exposes the recovery heading, a bounded retry restores an unlocked page, and malformed requests leave storage unchanged. These samples cannot detect every transient frame or inspect a physical display.
+
+### Public-source privacy review
+
+- `extension/manifest.json` and `pending.css` add a packaged stylesheet on the existing top-level matches. No network resources, imports, new permissions or expanded host scope.
+- `extension/guard.js` validates status, acknowledges refreshes and retries after a failure. The DOM readiness flag carries no credentials. A site can detect it.
+- `extension/worker.js` checks request shape and sender before queueing. Invalid messages get a fixed unavailable response without storage mutations. `extension/settings.js` limits response fields and allows retry after a failure. No credential or storage format changes.
+- `tests/native.cjs` uses disposable profiles and a synthetic loopback page. Screenshot bytes stay in memory. The record comparison stays inside the trusted extension context. Public reporting includes only fixed labels, versions, line numbers, counts, timings and synthetic RGB samples. `tests/browser.cjs` updates the simulated rejection expectation.
+- The workflow pins the reviewed extension tree and retains read-only permissions, branch scope and timeouts. No new dependencies, artifacts, external secrets or deployments. README and review changes contain project references, prior measurements and limitations.
+
+The original review below documents the earlier environment and candidate only. Its pending Chromium checks predate native CI. Brave testing and direct live documentation verification remain separate.
+
+---
+
+# Phase 1 review (historical record)
 
 **CONDITIONAL PASS for Phase 2 planning.** Keep native validation as a gate before expanding the feature set or claiming compatibility. The local logic and simulated integration passed. Actual MV3 loading, delivery and persistence remain unproven.
 

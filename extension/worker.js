@@ -11,22 +11,35 @@ async function refreshTabs() {
   const tabs = await chrome.tabs.query({url: ["http://*/*", "https://*/*"]});
   const results = await Promise.allSettled(tabs.map(async tab => {
     try {
-      await chrome.tabs.sendMessage(tab.id, "refresh", {frameId: 0});
+      return await chrome.tabs.sendMessage(tab.id, "refresh", {frameId: 0});
     } catch {
       await chrome.scripting.executeScript({
         target: {tabId: tab.id}, files: ["guard.js"], injectImmediately: true
       });
+      return chrome.tabs.sendMessage(tab.id, "refresh", {frameId: 0});
     }
   }));
-  return results.some(result => result.status === "rejected");
+  return results.some(result => result.status === "rejected" || result.value !== true);
 }
 
 chrome.runtime.onInstalled.addListener(() => refreshTabs().catch(() => {}));
 chrome.runtime.onStartup.addListener(() => refreshTabs().catch(() => {}));
 
+function validRequest(request) {
+  if (!request || typeof request !== "object" || Array.isArray(request) ||
+      !Object.hasOwn(request, "action")) return false;
+  const count = Object.keys(request).length;
+  if (["status", "retry", "lock"].includes(request.action)) return count === 1;
+  return ["setup", "unlock"].includes(request.action) && count === 2 &&
+    Object.hasOwn(request, "secret") && typeof request.secret === "string" &&
+    request.secret.length <= 256;
+}
+
 chrome.runtime.onMessage.addListener((request, sender, respond) => {
-  if (sender.id !== chrome.runtime.id ||
-      (request?.action !== "status" && sender.url !== chrome.runtime.getURL("settings.html"))) {
+  if (sender.id !== chrome.runtime.id) return false;
+  if (!validRequest(request) ||
+      (request.action !== "status" && sender.url !== chrome.runtime.getURL("settings.html"))) {
+    respond({status: "unavailable"});
     return false;
   }
   // Serialize read-modify-write operations, including competing setup windows.

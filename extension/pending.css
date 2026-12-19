@@ -1,0 +1,8 @@
+/* Preserve layout while the initial worker request is in flight. */
+html:root:not([data-profileveil-ready]) {
+  background: #214b54 !important;
+}
+html:root:not([data-profileveil-ready]) > * {
+  visibility: hidden !important;
+  opacity: 0 !important;
+}

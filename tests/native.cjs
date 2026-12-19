@@ -34,14 +34,19 @@ const fixture = `<!doctype html><meta charset="utf-8">
 <style>body {background:#ffe742}</style>
 <h1>Visible fixture</h1><input><button onclick="this.textContent='clicked'">test</button>
 <script>
-  window.framesBeforeCover = 0;
+  window.exposed = 0;
+  window.concealed = 0;
   window.coverAt = null;
   function sample() {
     const hit = document.elementFromPoint(16, 16);
     if (hit && hit.dataset.profileVeil === "cover") {
       window.coverAt = performance.now();
     } else {
-      if (hit) window.framesBeforeCover++;
+      const body = getComputedStyle(document.body);
+      const root = getComputedStyle(document.documentElement);
+      if (body.visibility === "hidden" && body.opacity === "0" &&
+          root.backgroundColor === "rgb(33, 75, 84)") window.concealed++;
+      else window.exposed++;
       requestAnimationFrame(sample);
     }
   }
@@ -125,18 +130,40 @@ async function cover(page, id, locked = true) {
   }, {id, locked});
 }
 
+// Read Chromium's screenshot of a solid area on the synthetic page. Decode
+// locally in the fixture. Neither images nor profile data leave the runner.
+const temporaryColor = "33,75,84";
+const modalColor = "16,44,51";
+const fixtureColor = "255,231,66";
+
+async function renderedPixel(page) {
+  const png = await page.screenshot({clip: {x: 4, y: 4, width: 2, height: 2}});
+  return page.evaluate(async data => {
+    const img = new Image();
+    img.src = "data:image/png;base64," + data;
+    await img.decode();
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, 1, 1).data.slice(0, 3).join(",");
+  }, png.toString("base64"));
+}
+
 async function timing(page, id, phase) {
   await page.bringToFront();
   await cover(page, id);
   await page.waitForFunction(() => typeof window.coverAt === "number" &&
     performance.getEntriesByName("first-contentful-paint").length > 0);
   const sample = await page.evaluate(() => ({
-    frames: window.framesBeforeCover,
+    exposed: window.exposed,
+    concealed: window.concealed,
     firstPaint: Math.round(performance.getEntriesByName("first-contentful-paint")[0].startTime),
     cover: Math.round(window.coverAt)
   }));
-  report("Visibility", phase, "uncovered frame callbacks", sample.frames,
-    "first contentful paint ms", sample.firstPaint, "first covered callback ms", sample.cover);
+  const pixel = await renderedPixel(page);
+  report("Visibility", phase, "exposed", sample.exposed, "temporary", sample.concealed,
+    "FCP ms", sample.firstPaint, "modal ms", sample.cover, "modal pixel", pixel);
+  check(sample.exposed === 0, "fixture visible before cover");
+  check(pixel === modalColor, "final cover pixel mismatch");
 }
 
 test("MV3 worker, shared popup and options document, first run", async () => {
@@ -391,6 +418,138 @@ test("disabling the extension and reloading bypasses the cover", async () => {
   await page.reload();
   await page.click("button");
   check(await page.innerText("button") === "clicked", "page inaccessible after disablement");
+});
+
+// Hold just the disposable extension worker's event loop. No extension APIs
+// are replaced. The fixed upper bound also permits recovery without a restart.
+async function stallWorker(app, milliseconds) {
+  const worker = app.ctx.serviceWorkers().find(w =>
+    w.url() === "chrome-extension://" + app.id + "/worker.js");
+  check(worker, "worker missing during fault injection");
+  await worker.evaluate(ms => {
+    setTimeout(() => {
+      const end = performance.now() + ms;
+      while (performance.now() < end) { /* deliberately busy */ }
+    }, 0);
+  }, milliseconds);
+}
+
+test("setup and unlocked pages release CSS, preserve layout and accept keyboard input", async () => {
+  const app = await launch();
+  const page = await visit(app.ctx);
+  await page.locator("input").waitFor();
+  check(await renderedPixel(page) === fixtureColor, "setup page concealed");
+  await setup(app);
+  await page.reload();
+  await page.locator("input").waitFor();
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("draft");
+  check(await page.inputValue("input") === "draft", "unlocked keyboard navigation failed");
+  check(await renderedPixel(page) === fixtureColor, "unlocked page concealed");
+});
+
+test("delayed locked status conceals pixels until the modal takes over", async () => {
+  const app = await launch();
+  await setup(app);
+  await lock(app);
+  const page = await app.ctx.newPage();
+  await stallWorker(app, 1250);
+  await page.goto(origin + "/delay");
+  const pending = await renderedPixel(page);
+  check(pending === temporaryColor, "temporary concealment pixel mismatch");
+  check(!await page.locator("input").isVisible(), "input visible during delay");
+  await timing(page, app.id, "delayed");
+  check(await page.evaluate(() => window.concealed > 0), "delay not sampled");
+  report("Pending pixel", pending);
+});
+
+test("timeout shows accessible recovery notice and bounded retry restores unlocked use", async () => {
+  const app = await launch();
+  await setup(app);
+  const page = await app.ctx.newPage();
+  const cdp = await app.ctx.newCDPSession(page);
+  await stallWorker(app, 3300);
+  await page.goto(origin + "/timeout");
+  await cover(page, app.id);
+  const {nodes} = await cdp.send("Accessibility.getFullAXTree");
+  check(nodes.some(n => n.role.value === "heading" &&
+    n.name?.value === "Lock status unavailable"), "missing recovery heading");
+  check(await renderedPixel(page) === modalColor, "timeout exposed fixture");
+  await cover(page, app.id, false);
+  await page.click("button");
+  check(await renderedPixel(page) === fixtureColor, "automatic retry failed");
+});
+
+test("malformed and unknown requests return safe errors and leave storage unchanged", async () => {
+  const app = await launch();
+  await setup(app);
+  const valid = await app.ui.evaluate(async () => {
+    const read = () => chrome.storage.local.get("profile").then(data => JSON.stringify(data));
+    const before = await read();
+    const invalid = [null, false, [], {}, {action: null}, {action: "constructor"},
+      {action: "unknown"}, {action: "lock", extra: true}, {action: "retry", secret: null},
+      {action: "status", unexpected: true}, {action: "unlock"}, {action: "setup", secret: []},
+      {action: "unlock", secret: " ".repeat(257)}];
+    for (const request of invalid) {
+      const result = await chrome.runtime.sendMessage(chrome.runtime.id, request, {});
+      if (result?.status !== "unavailable" || Object.keys(result).length !== 1) return false;
+    }
+    return before === await read() && (await chrome.runtime.sendMessage({action: "status"})).status === "open";
+  });
+  check(valid, "unsafe response or mutation");
+  await lock(app);
+});
+
+// Use an additional real extension document as a competing responder. Stall
+// the real worker briefly so that the intentionally invalid replies win.
+test("missing, unknown and malformed status replies keep the page covered", async () => {
+  const app = await launch();
+  const secret = await setup(app);
+  await lock(app);
+  const page = await visit(app.ctx);
+  await cover(page, app.id);
+  await stallWorker(app, 1500);
+  const rejected = await app.ui.evaluate(async url => {
+    const tab = (await chrome.tabs.query({})).find(t => t.url === url);
+    let value;
+    function invalid(message, sender, respond) {
+      if (sender.tab?.id === tab.id && message?.action === "status") respond(value);
+    }
+    chrome.runtime.onMessage.addListener(invalid);
+    try {
+      for (value of [undefined, null, {}, [], {status: "unknown"}, {status: ["open"]},
+        {status: "open", error: true}, {status: "setup", partial: true}]) {
+        if (await chrome.tabs.sendMessage(tab.id, "refresh") !== false) return false;
+      }
+      return true;
+    } finally {
+      chrome.runtime.onMessage.removeListener(invalid);
+    }
+  }, page.url());
+  check(rejected, "malformed reply accepted");
+  await cover(page, app.id);
+  check(await renderedPixel(page) === modalColor, "failed status exposed pixels");
+  await unlock(app, secret);
+  await cover(page, app.id, false);
+});
+
+test("invalid settings response offers Retry and recovers the saved lock", async () => {
+  const app = await launch();
+  await setup(app);
+  await lock(app);
+  const other = await app.ctx.newPage();
+  await app.ui.evaluate(() => {
+    chrome.runtime.onMessage.addListener(function once(message, sender, respond) {
+      if (message?.action === "status" && sender.url === location.href) {
+        chrome.runtime.onMessage.removeListener(once);
+        respond({status: "constructor"});
+      }
+    });
+  });
+  await stallWorker(app, 1200);
+  await other.goto(app.ui.url());
+  await control(other, "Retry").click();
+  await control(other, "Unlock pages").waitFor();
 });
 
 async function main() {

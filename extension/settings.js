@@ -19,13 +19,23 @@ async function run(command) {
   const message = {action: command};
   if (command === "setup" || command === "unlock") message.secret = secret.value;
   form.reset();
-  let result;
+  let result, timer;
   try {
-    result = await chrome.runtime.sendMessage(message);
+    result = await Promise.race([
+      chrome.runtime.sendMessage(message),
+      new Promise(resolve => { timer = setTimeout(resolve, 5000); })
+    ]);
   } catch {
     result = null;
+  } finally {
+    clearTimeout(timer);
   }
-  const status = result?.status ?? "unavailable";
+  const valid = result && typeof result === "object" && !Array.isArray(result) &&
+    typeof result.status === "string" && Object.hasOwn(modes, result.status) &&
+    Object.keys(result).every(key => key === "status" || (command !== "status" &&
+      ((key === "partial" && typeof result.partial === "boolean") ||
+       (key === "error" && typeof result.error === "string"))));
+  const status = valid ? result.status : "unavailable";
   [document.querySelector("h1").textContent, button.textContent, action] = modes[status];
   secret.disabled = document.querySelector("#fields").hidden = !["setup", "locked"].includes(status);
   confirmation.disabled = document.querySelector("#repeat").hidden = status !== "setup";

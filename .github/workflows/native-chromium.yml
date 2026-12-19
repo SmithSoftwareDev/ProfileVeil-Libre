@@ -16,7 +16,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify candidate extension tree
-        run: test "$(git rev-parse HEAD:extension)" = 642eabff051f303085ddd94da309246b5fad5fff
+        run: test "$(git rev-parse HEAD:extension)" = 4579dd010f82cd2d2d0f6f0c9f0ab15a5c5c67d8
       - name: Install Playwright and bundled Chromium
         timeout-minutes: 8
         run: |

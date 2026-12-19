@@ -120,7 +120,8 @@ async function main() {
   assert.equal(await first.innerText("button"), "0");
   assert.equal(await first.inputValue("input"), "draft");
   await covered(first);
-  if (harness) assert.equal(await first.evaluate(() => window.send({action: "unlock"})), null);
+  if (harness) assert.deepEqual(await first.evaluate(() => window.send({action: "unlock"})),
+    {status: "unavailable"});
   const next = await visit(origin + "/page2");
   await covered(next);
   await next.goto(origin + "/page3");
