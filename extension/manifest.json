@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "ProfileVeil-Libre",
+  "version": "0.1.0",
+  "author": "Smith Software Development",
+  "description": "Manually cover ordinary web pages in this profile to deter casual viewing.",
+  "minimum_chrome_version": "102",
+  "incognito": "not_allowed",
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "worker.js", "type": "module"},
+  "action": {"default_popup": "settings.html", "default_title": "ProfileVeil-Libre"},
+  "options_page": "settings.html",
+  "content_scripts": [{
+    "matches": ["http://*/*", "https://*/*"],
+    "run_at": "document_start",
+    "js": ["guard.js"]
+  }]
+}

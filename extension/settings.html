@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProfileVeil-Libre settings</title>
+<link rel="stylesheet" href="settings.css">
+<script defer src="settings.js"></script>
+<main>
+  <header><span aria-hidden="true">◈</span> ProfileVeil-Libre</header>
+  <h1 id="heading">Checking this profile…</h1>
+  <aside><strong>Casual privacy only</strong>
+    This cover can be bypassed. Browser controls and internal pages stay accessible.
+    It provides no encryption or security boundary. Use your operating system lock for protection.
+  </aside>
+  <form hidden autocomplete="off">
+    <div id="fields">
+      <label for="secret">PIN or passphrase</label>
+      <input id="secret" type="password" required minlength="6" maxlength="256" aria-describedby="help">
+      <small id="help">Use 6–256 characters. A longer passphrase is stronger. Avoid reusing passwords.</small>
+      <div id="repeat">
+        <label for="confirmation">Confirm PIN or passphrase</label>
+        <input id="confirmation" type="password" required maxlength="256">
+      </div>
+    </div>
+    <button></button>
+  </form>
+  <p role="alert"></p>
+  <footer>Local to this profile · Ordinary HTTP and HTTPS pages only</footer>
+</main>
+</html>
